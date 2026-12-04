@@ -142,6 +142,10 @@ Fonts: drop Schibsted Grotesk / IBM Plex Mono `.ttf` files into `pc\fonts\` to m
 - **Weather / AQI:** Open-Meteo
 - **FPS:** Intel PresentMon
 
+## License
+
+[MIT](LICENSE). SpiderCat, FBInk, PresentMon and Open-Meteo are separate projects under their own terms.
+
 ## Disclaimer
 
 Jailbreaking can void your warranty and can brick your device. You do it at your own risk. Not affiliated with Amazon, Lenovo or NVIDIA.
