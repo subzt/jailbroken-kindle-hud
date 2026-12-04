@@ -37,6 +37,13 @@ Windows laptop (hub.py / LegionHub.exe)            Kindle (khub.sh)
 - A Windows 10/11 PC with Wi-Fi, Python 3.12+
 - Optional: an NVIDIA GPU (`nvidia-smi`) for GPU stats, a Lenovo Legion for CPU temp/fan
 
+## Download
+
+From [Releases](https://github.com/subzt/jailbroken-kindle-hud/releases/latest):
+
+- **LegionHub.exe** – the PC app, no Python needed
+- **kindle-files.zip** – copy its `documents` and `khub` folders to the Kindle's root
+
 ## Step 1 – Jailbreak the Kindle (SpiderCat)
 
 We used **SpiderCat** by the KindleModding team. Follow the official guide: **[kindlemodding.org/jailbreaking/SpiderCat](https://kindlemodding.org/jailbreaking/SpiderCat/)**.
