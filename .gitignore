@@ -1,0 +1,13 @@
+# runtime files the hub writes next to itself (logs, your location's forecast, track titles)
+hub.log*
+weather.json
+art_seen.json
+# builds
+*.exe
+*.spec
+build/
+dist/
+__pycache__/
+# third-party binaries and fonts you add yourself
+pc/tools/
+pc/fonts/
