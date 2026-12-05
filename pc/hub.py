@@ -2139,7 +2139,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 # ---------------------------------------------------------------- hotspot
-_hotspot = dict(state="off", ssid="", passphrase="", band="", source="", clients=0,
+_hotspot = dict(state="off", ssid="", passphrase="", band="", security="", source="", clients=0,
                 ours=False, error="", checked=0.0)
 _hs_lock = threading.Lock()
 _HS_STATES = {0: "unknown", 1: "on", 2: "off", 3: "changing"}
@@ -2167,21 +2167,33 @@ def _tether_manager():
 
 async def _hotspot_check():
     from winrt.windows.networking.networkoperators import TetheringWiFiBand as Band
+    from winrt.windows.networking.networkoperators import TetheringWiFiAuthenticationKind as Auth
     m, source = _tether_manager()
     if m is None:
         raise RuntimeError("no connection Windows can share a hotspot from")
     state = int(m.tethering_operational_state)
+
+    # What the Kindle needs: 2.4 GHz (it can't see 5 GHz) and plain WPA2 (in
+    # WPA3 transition mode it keeps failing to authenticate and gets dropped).
+    cfg = m.get_current_access_point_configuration()
+    changed = []
+    try:
+        if int(cfg.band) != int(Band.TWO_POINT_FOUR_GIGAHERTZ) and cfg.is_band_supported(Band.TWO_POINT_FOUR_GIGAHERTZ):
+            cfg.band = Band.TWO_POINT_FOUR_GIGAHERTZ
+            changed.append("2.4 GHz")
+        if int(cfg.authentication_kind) != int(Auth.WPA2) and cfg.is_authentication_kind_supported(Auth.WPA2):
+            cfg.authentication_kind = Auth.WPA2
+            changed.append("WPA2")
+        if changed:
+            await m.configure_access_point_async(cfg)
+            log(f"hotspot: set to {' + '.join(changed)} for the Kindle")
+            if state == 1:                              # on: restart it so the change applies
+                await m.stop_tethering_async()
+                state = 2
+    except Exception as e:                              # noqa: BLE001
+        log(f"hotspot: couldn't set {' + '.join(changed) or 'its settings'} ({e})")
+
     if state == 2:                                      # off -> turn it on
-        cfg = m.get_current_access_point_configuration()
-        # The Kindle only does 2.4 GHz Wi-Fi.
-        if int(cfg.band) != int(Band.TWO_POINT_FOUR_GIGAHERTZ):
-            try:
-                if cfg.is_band_supported(Band.TWO_POINT_FOUR_GIGAHERTZ):
-                    cfg.band = Band.TWO_POINT_FOUR_GIGAHERTZ
-                    await m.configure_access_point_async(cfg)
-                    log("hotspot: set to 2.4 GHz (the Kindle can't see 5 GHz)")
-            except Exception as e:                      # noqa: BLE001
-                log(f"hotspot: couldn't set 2.4 GHz ({e})")
         r = await m.start_tethering_async()
         if int(r.status) != 0:
             msg = r.additional_error_message or f"status {int(r.status)}"
@@ -2196,6 +2208,8 @@ async def _hotspot_check():
                         passphrase=cfg.passphrase,
                         band={0: "auto", 1: "2.4 GHz", 2: "5 GHz", 3: "6 GHz"}.get(
                             int(cfg.band), str(int(cfg.band))),
+                        security={0: "WPA2", 1: "WPA3 transition", 2: "WPA3"}.get(
+                            int(cfg.authentication_kind), str(int(cfg.authentication_kind))),
                         source=source, clients=int(m.client_count), error="",
                         checked=time.time())
     return m
@@ -2299,6 +2313,9 @@ def hosts_entry():
         log(f"hosts file: couldn't add the Kindle Wi-Fi check line ({e})")
 
 
+_checks = {"n": 0}
+
+
 class CheckHandler(BaseHTTPRequestHandler):
     timeout = 5
 
@@ -2306,6 +2323,9 @@ class CheckHandler(BaseHTTPRequestHandler):
         if not self.client_address[0].startswith("192.168.137."):
             self.send_error(404)
             return
+        _checks["n"] += 1
+        if _checks["n"] <= 30:                         # enough to see how often the Kindle checks
+            log(f"Kindle Wi-Fi check #{_checks['n']} from {self.client_address[0]}: {self.headers.get('Host', '')}{self.path[:60]}")
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(CHECK_PAGE)))

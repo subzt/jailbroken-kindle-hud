@@ -13,7 +13,7 @@
 # Log: /mnt/us/khub.log (the Kindle's USB drive, as khub.log)
 
 # ---- settings ---------------------------------------------------------------
-VERSION=15               # shown in the log, so you can tell which copy is running
+VERSION=17               # shown in the log, so you can tell which copy is running
 # Where the laptop can be, tried in order. 192.168.137.1 = on its own hotspot
 # (LegionHub turns it on), so it works whatever network the laptop is on.
 # The second is the laptop on the same Wi-Fi as the Kindle.
@@ -73,6 +73,32 @@ net_state() {   # for the log: is it the Kindle's Wi-Fi, or the PC?
     if ping -c 1 -W 2 "$PC_IP" >/dev/null 2>&1; then p=ok; else p=no; fi
     q=$(iwconfig wlan0 2>/dev/null | grep -o -e 'ESSID:"[^"]*"' -e 'Signal level=[^ ]*' -e 'Power Management:[a-z]*' | tr '\n' ' ')
     echo "wifi=${s:-?} kindle_ip=${a:-none} ping_$PC_IP=$p wget_rc=${FETCH_RC:-?} ${q}"
+}
+PINNED=""
+pin_pc_mac() {   # Keep the laptop's hardware address fixed in the Kindle's ARP table.
+    # When another device joins or leaves the hotspot, the hotspot changes its
+    # broadcast key; if the Kindle misses that, it can't look the laptop up
+    # any more and stays "connected" while nothing gets through.
+    [ "$PINNED" = "$PC_IP" ] && return 0
+    mac=$(awk -v ip="$PC_IP" '$1 == ip && $4 != "00:00:00:00:00:00" { print $4 }' "$PROC/net/arp" 2>/dev/null)
+    [ -n "$mac" ] || return 0
+    PINNED=$PC_IP
+    if ip neigh replace "$PC_IP" lladdr "$mac" dev wlan0 nud permanent 2>/dev/null || arp -s "$PC_IP" "$mac" 2>/dev/null; then
+        log "pinned the laptop's address ($PC_IP = $mac)"
+    else
+        log "couldn't pin the laptop's address ($PC_IP = $mac)"
+    fi
+}
+unpin_pc_mac() {   # e.g. the hotspot restarted with a new address: learn it again
+    [ -n "$PINNED" ] || return 0
+    ip neigh del "$PINNED" dev wlan0 2>/dev/null || arp -d "$PINNED" 2>/dev/null
+    PINNED=""
+}
+keep_wifi_awake() {   # the Kindle turns power saving back on after every reconnect
+    if iwconfig wlan0 2>/dev/null | grep -q "Power Management:on"; then
+        iw dev wlan0 set power_save off 2>/dev/null || iwconfig wlan0 power off 2>/dev/null
+        log "Wi-Fi power saving was back on (after a reconnect) - switched off again"
+    fi
 }
 wifi_power_save() {   # wifi_power_save on|off - while the hub runs, the Kindle's Wi-Fi
     # power saving can make it miss the laptop hotspot's replies for many seconds
@@ -290,6 +316,7 @@ restore() {
     [ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2>/dev/null
     lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null
     wifi_power_save on
+    unpin_pc_mac
     fb -c -f
     fb -m -y 18 "Returning to the home screen..."
     resume_ui
@@ -356,7 +383,9 @@ WATCH_PID=$!
 draws=0; last=""; track=""; lost_since=""; last_flash=0; offline=0
 while [ ! -f "$STOP" ]; do
     rm -f "$NOW"
+    keep_wifi_awake
     if fetch; then
+        pin_pc_mac
         [ -n "$lost_since" ] && log "PC is back after $(( $(date +%s) - lost_since ))s"
         lost_since=""; offline=0
         get "$BASE/track" "$TMP/khub.track"
@@ -382,6 +411,10 @@ while [ ! -f "$STOP" ]; do
         if [ -z "$lost_since" ]; then
             lost_since=$now
             log "PC not answering ($(net_state))"
+        fi
+        if [ -n "$PINNED" ] && [ $((now - lost_since)) -ge 10 ]; then
+            log "unpinned the laptop's address (still no answer - it may have changed)"
+            unpin_pc_mac
         fi
         if [ "$offline" = 0 ] && [ $((now - lost_since)) -ge "$OFFLINE_AFTER" ]; then
             offline=1
