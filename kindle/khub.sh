@@ -13,7 +13,7 @@
 # Log: /mnt/us/khub.log (the Kindle's USB drive, as khub.log)
 
 # ---- settings ---------------------------------------------------------------
-VERSION=14               # shown in the log, so you can tell which copy is running
+VERSION=15               # shown in the log, so you can tell which copy is running
 # Where the laptop can be, tried in order. 192.168.137.1 = on its own hotspot
 # (LegionHub turns it on), so it works whatever network the laptop is on.
 # The second is the laptop on the same Wi-Fi as the Kindle.
@@ -22,7 +22,7 @@ PORT="${KDASH_PORT:-8000}"
 ROT=270                    # must match ROTATE in hub.py (90 or 270)
 INTERVAL=2                 # seconds between updates
 FLASH_EVERY=60             # one flashing clean-up refresh every N updates (~2 min); 0 = never
-OFFLINE_AFTER="${KDASH_OFFLINE_AFTER:-8}"  # keep the last picture through short Wi-Fi hiccups
+OFFLINE_AFTER="${KDASH_OFFLINE_AFTER:-15}" # keep the last picture through short Wi-Fi hiccups
 GIVE_UP_SECS="${KDASH_GIVE_UP_SECS:-45}"   # return home after the PC is gone this long
 CLEANUP_DELAYS="${KDASH_CLEANUP_DELAYS:-2 5}"   # flashes after exit (seconds apart), to wipe traces
 
@@ -71,7 +71,18 @@ net_state() {   # for the log: is it the Kindle's Wi-Fi, or the PC?
     s=$(lipc-get-prop com.lab126.wifid cmState 2>/dev/null)
     a=$(ifconfig wlan0 2>/dev/null | awk '/inet addr/ { sub("addr:", "", $2); print $2 }')
     if ping -c 1 -W 2 "$PC_IP" >/dev/null 2>&1; then p=ok; else p=no; fi
-    echo "wifi=${s:-?} kindle_ip=${a:-none} ping_$PC_IP=$p"
+    q=$(iwconfig wlan0 2>/dev/null | grep -o -e 'ESSID:"[^"]*"' -e 'Signal level=[^ ]*' -e 'Power Management:[a-z]*' | tr '\n' ' ')
+    echo "wifi=${s:-?} kindle_ip=${a:-none} ping_$PC_IP=$p wget_rc=${FETCH_RC:-?} ${q}"
+}
+wifi_power_save() {   # wifi_power_save on|off - while the hub runs, the Kindle's Wi-Fi
+    # power saving can make it miss the laptop hotspot's replies for many seconds
+    if command -v iw >/dev/null 2>&1 && iw dev wlan0 set power_save "$1" 2>/dev/null; then
+        log "Wi-Fi power saving $1 (iw)"
+    elif command -v iwconfig >/dev/null 2>&1 && iwconfig wlan0 power "$1" 2>/dev/null; then
+        log "Wi-Fi power saving $1 (iwconfig)"
+    else
+        log "couldn't switch Wi-Fi power saving $1"
+    fi
 }
 screen() {   # screen NAME "fallback text" - a landscape picture, or plain text
     if [ -s "$SCREENS/$1.png" ] && fb -f -g file="$SCREENS/$1.png"; then
@@ -278,6 +289,7 @@ restore() {
     log "exiting"
     [ -n "$WATCH_PID" ] && kill "$WATCH_PID" 2>/dev/null
     lipc-set-prop com.lab126.powerd preventScreenSaver 0 2>/dev/null
+    wifi_power_save on
     fb -c -f
     fb -m -y 18 "Returning to the home screen..."
     resume_ui
@@ -313,7 +325,10 @@ kindle_battery() {   # sets BATQ ("bat=87&chg=1") at most every 30 s; shown on t
 fetch() {   # the address that worked last, then the others (quick tries)
     rm -f "$IMG.part"
     kindle_battery
-    get "$BASE/hub.png?$BATQ" "$IMG.part"
+    get "$BASE/hub.png?$BATQ" "$IMG.part"; FETCH_RC=$?
+    if [ -s "$IMG.part" ]; then mv "$IMG.part" "$IMG"; return 0; fi
+    sleep 1                                         # one quick retry: most misses are single
+    get "$BASE/hub.png?$BATQ" "$IMG.part" 3; FETCH_RC=$?
     if [ -s "$IMG.part" ]; then mv "$IMG.part" "$IMG"; return 0; fi
     for ip in $PC_IPS; do
         [ "$ip" = "$PC_IP" ] && continue
@@ -327,6 +342,7 @@ fetch() {   # the address that worked last, then the others (quick tries)
 }
 
 lipc-set-prop com.lab126.powerd preventScreenSaver 1 2>/dev/null
+wifi_power_save off
 pause_ui
 trap restore EXIT
 trap 'touch "$STOP"' INT TERM HUP

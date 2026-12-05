@@ -120,6 +120,7 @@ Fonts: drop Schibsted Grotesk / IBM Plex Mono `.ttf` files into `pc\fonts\` to m
 |---|---|
 | Kindle asks to "sign in" to the hotspot | Run the hub as admin once (adds the hosts line), forget the network on the Kindle, join again |
 | "Can't reach the PC" | Hub not running, Kindle not on the hotspot, or the hub prints "Hotspot: OFF" with the reason |
+| Drops out for 10–60 s, then reconnects | Wi-Fi power saving on either end. The Kindle script turns its own off while running; on a Realtek laptop card also set **Leisure Power Save** to off (Device Manager → adapter → Advanced; registry value `LpsEn` = 0, labelled "Low") |
 | Hotspot won't start | Windows needs some connection to share (Ethernet, Wi-Fi or phone) |
 | Wrong album art from a browser | Browsers re-send the previous thumbnail; the hub ignores pictures it saw on another track |
 | Screen shows an old version | Hold power → Restart |
