@@ -1771,7 +1771,8 @@ def draw_stats(img, d, sec, m):
          [_num_s(gpu.get("clock_ghz"), 2) + " GHz", _num_s(gpu.get("power")) + " W",
           f"{_num_s(gpu.get('vram_used_gb'), 1)}/{_num_s(gpu.get('vram_total_gb'))} GB"])
     unit(sec["cpu"], "CPU", CPU_NAME.replace("Core ", ""), m.get("cpu"), _num_s(m.get("cpu_temp")) + "°C",
-         [_num_s(m.get("cpu_ghz"), 2) + " GHz", _num_s(m.get("cpu_fan")) + " RPM"])
+         [_num_s(m.get("cpu_ghz"), 2) + " GHz", _num_s(m.get("cpu_power")) + " W",
+          _num_s(m.get("cpu_fan")) + " RPM"])
 
     x0, _, x1, y1 = sec["mem"]
     put(d, (x0, y1 - 16), "MEMORY", title, INK, "ls", track=1)
@@ -1877,10 +1878,56 @@ def sample(cpu_window):
     return {
         "fps": current_fps(),
         "gpu": gpu,
-        "cpu": cpu, "cpu_ghz": cpu_ghz, "cpu_temp": cpu_temp, "cpu_fan": cpu_fan,
+        "cpu": cpu, "cpu_ghz": cpu_ghz, "cpu_temp": cpu_temp, "cpu_fan": cpu_fan, "cpu_power": _cpu_power(),
         "ram_pct": vm.percent, "ram_used_gb": vm.used / 1e9, "ram_total_gb": vm.total / 1e9,
         "battery": _battery(), "net": _net_rates(),
     }
+
+
+class _PdhCounter:
+    """One Windows performance counter read in-process through pdh.dll (no
+    helper process). Used for the CPU's package power: Windows' "Energy
+    Meter" exposes Intel RAPL, in milliwatts."""
+    PDH_FMT_DOUBLE = 0x00000200
+
+    class _Value(ctypes.Structure):
+        _fields_ = [("CStatus", ctypes.c_ulong), ("doubleValue", ctypes.c_double)]
+
+    def __init__(self, path):
+        self.ok = False
+        try:
+            self.pdh = ctypes.WinDLL("pdh")
+            self.q, self.c = ctypes.c_void_p(), ctypes.c_void_p()
+            if self.pdh.PdhOpenQueryW(None, None, ctypes.byref(self.q)) != 0:
+                return
+            if self.pdh.PdhAddEnglishCounterW(self.q, ctypes.c_wchar_p(path), None, ctypes.byref(self.c)) != 0:
+                return
+            self.pdh.PdhCollectQueryData(self.q)
+            self.ok = True
+        except (OSError, AttributeError):
+            pass
+
+    def read(self):
+        if not self.ok:
+            return None
+        v = self._Value()
+        if self.pdh.PdhCollectQueryData(self.q) != 0:
+            return None
+        if self.pdh.PdhGetFormattedCounterValue(self.c, self.PDH_FMT_DOUBLE, None, ctypes.byref(v)) != 0:
+            return None
+        return v.doubleValue
+
+
+_cpu_pkg = None
+
+
+def _cpu_power():
+    """CPU package power in watts, or None where Windows doesn't expose it."""
+    global _cpu_pkg
+    if _cpu_pkg is None:
+        _cpu_pkg = _PdhCounter(r"\Energy Meter(RAPL_Package0_PKG)\Power")
+    mw = _cpu_pkg.read()
+    return None if mw is None or mw <= 0 else mw / 1000
 
 
 def _battery():
